@@ -23,6 +23,12 @@
                         <span id="statusDot" class="launcher-status-dot stopped"></span>
                         <span id="statusText">サーバー停止中</span>
                     </div>
+                    <div id="serverStartProgress" class="launcher-start-progress" hidden>
+                        <div class="launcher-update-progress-track">
+                            <div id="serverStartProgressBar" class="launcher-update-progress-bar is-starting"></div>
+                        </div>
+                        <p id="serverStartProgressText" class="launcher-update-progress-text">0%</p>
+                    </div>
                     <button type="button" id="startServerBtn" class="btn btn-primary btn-full launcher-start-btn">
                         サーバーを起動
                     </button>

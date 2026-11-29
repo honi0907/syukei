@@ -7,11 +7,83 @@ const addressServerHint = document.getElementById('addressServerHint');
 const openParentBtn = document.getElementById('openParentBtn');
 const openScoreBtn = document.getElementById('openScoreBtn');
 const openScoreFullscreenBtn = document.getElementById('openScoreFullscreenBtn');
+const serverStartProgress = document.getElementById('serverStartProgress');
+const serverStartProgressBar = document.getElementById('serverStartProgressBar');
+const serverStartProgressText = document.getElementById('serverStartProgressText');
+
+let serverStartProgressDelay = null;
+let serverStartProgressTimer = null;
+
+function hideServerStartProgress() {
+    if (serverStartProgressDelay) {
+        clearTimeout(serverStartProgressDelay);
+        serverStartProgressDelay = null;
+    }
+    if (serverStartProgressTimer) {
+        clearInterval(serverStartProgressTimer);
+        serverStartProgressTimer = null;
+    }
+    if (serverStartProgress) {
+        serverStartProgress.hidden = true;
+    }
+    if (serverStartProgressBar) {
+        serverStartProgressBar.style.width = '0%';
+    }
+    if (serverStartProgressText) {
+        serverStartProgressText.textContent = '0%';
+    }
+}
+
+function finishServerStartProgress() {
+    if (serverStartProgressDelay) {
+        clearTimeout(serverStartProgressDelay);
+        serverStartProgressDelay = null;
+    }
+    if (serverStartProgressTimer) {
+        clearInterval(serverStartProgressTimer);
+        serverStartProgressTimer = null;
+    }
+    if (!serverStartProgress || serverStartProgress.hidden) {
+        hideServerStartProgress();
+        return;
+    }
+    if (serverStartProgressBar) {
+        serverStartProgressBar.style.width = '100%';
+    }
+    if (serverStartProgressText) {
+        serverStartProgressText.textContent = '100%';
+    }
+    serverStartProgressDelay = setTimeout(() => {
+        serverStartProgressDelay = null;
+        hideServerStartProgress();
+    }, 280);
+}
+
+function startServerStartProgress() {
+    hideServerStartProgress();
+    if (!serverStartProgress || !serverStartProgressBar || !serverStartProgressText) {
+        return;
+    }
+    serverStartProgressDelay = setTimeout(() => {
+        serverStartProgressDelay = null;
+        serverStartProgress.hidden = false;
+        const startedAt = Date.now();
+        const tick = () => {
+            const elapsed = Date.now() - startedAt;
+            const percent = Math.min(90, Math.round(90 * (1 - Math.exp(-elapsed / 1800))));
+            serverStartProgressBar.style.width = `${percent}%`;
+            serverStartProgressText.textContent = `${percent}%`;
+        };
+        tick();
+        serverStartProgressTimer = setInterval(tick, 100);
+    }, 350);
+}
 
 function setUiState(state) {
     statusDot.className = 'launcher-status-dot ' + state;
 
     if (state === 'stopped') {
+        hideServerStartProgress();
         statusText.textContent = 'サーバー停止中';
         startServerBtn.disabled = false;
         startServerBtn.hidden = false;
@@ -27,6 +99,7 @@ function setUiState(state) {
     }
 
     if (state === 'starting') {
+        startServerStartProgress();
         statusText.textContent = 'サーバー起動中…';
         startServerBtn.disabled = true;
         stopServerBtn.hidden = true;
@@ -40,6 +113,7 @@ function setUiState(state) {
     }
 
     if (state === 'running') {
+        finishServerStartProgress();
         statusText.textContent = 'サーバー稼働中';
         startServerBtn.hidden = true;
         stopServerBtn.hidden = false;

@@ -98,6 +98,14 @@
     background: #28a745;
 }
 
+.launcher-start-progress {
+    margin: -6px 0 14px;
+}
+
+.launcher-update-progress-bar.is-starting {
+    background: linear-gradient(90deg, #ffc107, #fd7e14);
+}
+
 .launcher-start-btn {
     font-size: 1rem;
     padding: 12px;
