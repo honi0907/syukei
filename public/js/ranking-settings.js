@@ -215,6 +215,61 @@
         socket.emit('update-company-shadow-opacity', { opacity: parseInt(value, 10) });
     }
 
+    /** @type {Record<string, string>} JSON display キー → localStorage キー */
+    const DISPLAY_LOCAL_KEYS = {
+        digitSize: 'ranking_digitSize',
+        digitGap: 'ranking_digitGap',
+        rollFadeTop: 'ranking_rollFadeTop',
+        scoreTop: 'ranking_scoreTop',
+        scoreLeft: 'ranking_scoreLeft',
+        companyNameSize: 'ranking_companyNameSize',
+        companyNamePosition: 'ranking_companyNamePosition',
+        bottomBandOffset: 'ranking_bottomBandOffset',
+        digit1StopTime: 'ranking_digit1StopTime',
+        digit2StopTime: 'ranking_digit2StopTime',
+        bandRevealDelay: 'ranking_bandRevealDelay',
+        perfectEffect: 'ranking_perfectEffect',
+        digitGradientColor1: 'ranking_digitGradientColor1',
+        digitGradientColor2: 'ranking_digitGradientColor2',
+        digitGradientColor3: 'ranking_digitGradientColor3',
+        digitShadowBlur: 'ranking_digitShadowBlur',
+        digitShadowOpacity: 'ranking_digitShadowOpacity',
+        companyGradientColor1: 'ranking_companyGradientColor1',
+        companyGradientColor2: 'ranking_companyGradientColor2',
+        companyGradientColor3: 'ranking_companyGradientColor3',
+        companyShadowBlur: 'ranking_companyShadowBlur',
+        companyShadowOpacity: 'ranking_companyShadowOpacity',
+        fontFamily: 'ranking_fontFamily'
+    };
+
+    function collectDisplaySettings() {
+        /** @type {Record<string, string>} */
+        const out = {};
+        for (const [key, lsKey] of Object.entries(DISPLAY_LOCAL_KEYS)) {
+            const value = localStorage.getItem(lsKey);
+            if (value !== null) {
+                out[key] = value;
+            }
+        }
+        return out;
+    }
+
+    function applyDisplaySettings(display) {
+        if (!display || typeof display !== 'object') {
+            return;
+        }
+        for (const [key, lsKey] of Object.entries(DISPLAY_LOCAL_KEYS)) {
+            if (display[key] !== undefined && display[key] !== null) {
+                localStorage.setItem(lsKey, String(display[key]));
+            }
+        }
+        restoreRankingSettings();
+        pushStoredSettingsToServer();
+    }
+
+    window.collectDisplaySettings = collectDisplaySettings;
+    window.applyDisplaySettings = applyDisplaySettings;
+
     function restoreRankingSettings() {
         const digitSize = localStorage.getItem('ranking_digitSize') || '18';
         document.getElementById('digitSize').value = digitSize;

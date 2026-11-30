@@ -26,6 +26,10 @@
                 throw new Error('書き出しに失敗しました');
             }
             const data = await res.json();
+            if (typeof window.collectDisplaySettings === 'function') {
+                data.display = window.collectDisplaySettings();
+            }
+            data.schema = 3;
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -57,7 +61,15 @@
             if (!res.ok || !data.ok) {
                 throw new Error(data.error || '読み込みに失敗しました');
             }
-            setStatus('設定を反映しました（画面を開き直すとプレビューが更新されます）', 'success');
+            if (body.display && typeof window.applyDisplaySettings === 'function') {
+                window.applyDisplaySettings(body.display);
+            }
+            setStatus(
+                body.display
+                    ? '設定を反映しました（名前・点数画面のレイアウトなど）'
+                    : '設定を反映しました（画面を開き直すとプレビューが更新されます）',
+                'success'
+            );
         } catch (error) {
             setStatus(error.message || 'JSONの読み込みに失敗しました', 'error');
         }
