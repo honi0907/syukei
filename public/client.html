@@ -345,6 +345,7 @@
                 if (Array.isArray(data.teamNames)) {
                     teamNames = data.teamNames;
                 }
+                socket.emit('request-client-display-names');
                 updateCurrentRoundDisplay();
                 updateHistoryDisplay();
             });

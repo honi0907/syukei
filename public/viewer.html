@@ -130,13 +130,14 @@
 
             const tables = setIndices.map((setIdx) => {
                 const setBlock = matrix.sets[setIdx];
+                const partList = setBlock.participants || matrix.participants;
                 const cls = setHeaderClass(setBlock, currentSet, false, neutralShare);
                 const title = escapeHtml(setBlock.setName);
                 const inner = neutralShare
                     ? title
                     : `<button type="button" class="viewer-set-zoom" data-set="${setBlock.set}">${title}</button>`;
                 const setHeaderRow = `<th colspan="${colsPerSet}" class="${cls}">${inner}</th>`;
-                const idThs = matrix.participants
+                const idThs = partList
                     .map(
                         (p) =>
                             `<th class="viewer-id-col" title="${escapeHtml(nameLabel(p))}">${escapeHtml(participantHeaderLabel(p))}</th>`

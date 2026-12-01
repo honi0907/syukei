@@ -37,13 +37,20 @@
             <section id="panel-client-names" class="settings-panel">
                 <header class="settings-panel-header">
                     <h2>子機名</h2>
-                    <p>ID1〜ID10 の表示名。1ファイルにまとめておき、「開始行」でどの行から読むか切り替えられます。空行は ID のままです。</p>
+                    <p>ID1〜ID10 の表示名。1つの clientname.txt から、セットごとに「読み始め行」を指定して呼び出します。空行は ID のままです。</p>
                 </header>
 
                 <div class="settings-field">
-                    <label for="clientNameStartLine">読み始める行（1行目＝1）</label>
-                    <input type="number" id="clientNameStartLine" min="1" max="9999" value="1" class="settings-number-input">
-                    <p class="settings-field-hint">例: 11 にするとメモ帳の11行目が ID1 になります。</p>
+                    <label>各セットの読み始め行（1行目＝1）</label>
+                    <div class="team-set-startlines-grid" id="clientSetStartLinesGrid">
+                        <label class="team-set-startline-item">セット1 <input type="number" id="clientSetStartLine1" min="1" max="9999" value="1" class="settings-number-input"></label>
+                        <label class="team-set-startline-item">セット2 <input type="number" id="clientSetStartLine2" min="1" max="9999" value="1" class="settings-number-input"></label>
+                        <label class="team-set-startline-item">セット3 <input type="number" id="clientSetStartLine3" min="1" max="9999" value="1" class="settings-number-input"></label>
+                        <label class="team-set-startline-item">セット4 <input type="number" id="clientSetStartLine4" min="1" max="9999" value="1" class="settings-number-input"></label>
+                        <label class="team-set-startline-item">セット5 <input type="number" id="clientSetStartLine5" min="1" max="9999" value="1" class="settings-number-input"></label>
+                        <label class="team-set-startline-item">セット6 <input type="number" id="clientSetStartLine6" min="1" max="9999" value="1" class="settings-number-input"></label>
+                    </div>
+                    <p class="settings-field-hint">例: セット1・2は行1、セット3〜6は行21 にすると、同じファイルでセットごとに別の10台名を表示できます。</p>
                 </div>
 
                 <div class="settings-field">
@@ -139,12 +146,20 @@
             <section id="panel-settings-backup" class="settings-panel">
                 <header class="settings-panel-header">
                     <h2>設定の保存（JSON）</h2>
-                    <p>子機名・チーム名・セット名のファイルパスと読み始め行、現在のセット／チームに加え、点数画面（レイアウト・停止秒数・色・フォントなど）を JSON で書き出し・読み込みできます。得点データは含みません。</p>
+                    <p>子機名・チーム名・セット名のファイルパスと読み始め行、現在のセット／チーム、確定済みの点数、点数画面（レイアウト・停止秒数・色・フォントなど）を JSON で書き出し・読み込みできます。読み込み時は「点数も反映する」にチェックを入れたときだけ点数を上書きします（未送信の入力中点数は含みません）。</p>
                 </header>
 
                 <div class="settings-field">
                     <button type="button" id="exportSettingsJsonBtn" class="btn btn-primary">JSONをダウンロード</button>
                     <p class="settings-field-hint">ファイル名例: syukei-settings-2025-11-21.json</p>
+                </div>
+
+                <div class="settings-field">
+                    <label class="settings-checkbox-label">
+                        <input type="checkbox" id="importSettingsApplyScores">
+                        点数も反映する
+                    </label>
+                    <p class="settings-field-hint">チェックなしのときは名前・表示設定だけ読み込みます。チェックありのときはファイル内の確定済み点数で上書きします。</p>
                 </div>
 
                 <div class="settings-field">

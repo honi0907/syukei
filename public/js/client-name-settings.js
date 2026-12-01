@@ -1,19 +1,38 @@
 /* 子機表示名（ID1〜ID10）のファイル読込 */
 (function () {
     const socket = io();
+    const SET_COUNT = 6;
 
     const pathInput = document.getElementById('clientNameFilePath');
-    const startLineInput = document.getElementById('clientNameStartLine');
     const browseBtn = document.getElementById('browseClientNameFileBtn');
     const reloadBtn = document.getElementById('reloadClientNameFileBtn');
     const fileInput = document.getElementById('clientNameFileInput');
     const previewList = document.getElementById('clientNamePreviewList');
     const statusEl = document.getElementById('clientNameLoadStatus');
     const previewLabel = document.getElementById('clientNamePreviewLabel');
+    let currentSet = 1;
+    let clientNamesBySet = null;
 
-    function getStartLine() {
-        const n = Number.parseInt(startLineInput?.value || '1', 10);
-        return Number.isFinite(n) && n >= 1 ? n : 1;
+    function getSetStartLines() {
+        const lines = [];
+        for (let i = 1; i <= SET_COUNT; i += 1) {
+            const input = document.getElementById(`clientSetStartLine${i}`);
+            const n = Number.parseInt(input?.value || '1', 10);
+            lines.push(Number.isFinite(n) && n >= 1 ? n : 1);
+        }
+        return lines;
+    }
+
+    function setSetStartLineInputs(setStartLines) {
+        if (!Array.isArray(setStartLines)) {
+            return;
+        }
+        for (let i = 0; i < SET_COUNT; i += 1) {
+            const input = document.getElementById(`clientSetStartLine${i + 1}`);
+            if (input && setStartLines[i]) {
+                input.value = String(setStartLines[i]);
+            }
+        }
     }
 
     function setStatus(message, kind) {
@@ -24,18 +43,14 @@
         statusEl.className = 'settings-load-status' + (kind ? ` ${kind}` : '');
     }
 
-    function updatePreviewLabel(startLine) {
-        if (previewLabel) {
-            previewLabel.textContent =
-                `プレビュー（${startLine}行目＝ID1。最大10台）`;
-        }
-    }
-
-    function renderPreview(names, startLine) {
+    function renderPreview(names, startLine, setIndex) {
         if (!previewList || !Array.isArray(names)) {
             return;
         }
-        updatePreviewLabel(startLine);
+        const setNum = setIndex ?? currentSet;
+        if (previewLabel) {
+            previewLabel.textContent = `プレビュー（セット${setNum}・${startLine}行目＝ID1。最大10台）`;
+        }
         previewList.innerHTML = names
             .map((name, index) => {
                 const id = `ID${index + 1}`;
@@ -44,6 +59,16 @@
                 return `<li><span class="client-name-preview-id">行${fileLine}・${id}</span> ${label}</li>`;
             })
             .join('');
+    }
+
+    function previewForCurrentSet() {
+        const lines = getSetStartLines();
+        const names =
+            (clientNamesBySet && clientNamesBySet[currentSet - 1]) ||
+            (Array.isArray(clientNamesBySet?.[0]) ? clientNamesBySet[0] : null);
+        if (names) {
+            renderPreview(names, lines[currentSet - 1] || 1, currentSet);
+        }
     }
 
     async function refreshFromServer() {
@@ -56,10 +81,20 @@
             if (pathInput) {
                 pathInput.value = data.path || '';
             }
-            if (startLineInput && data.startLine) {
-                startLineInput.value = data.startLine;
+            if (Array.isArray(data.setStartLines)) {
+                setSetStartLineInputs(data.setStartLines);
+            } else if (data.startLine) {
+                setSetStartLineInputs(Array.from({ length: SET_COUNT }, () => data.startLine));
             }
-            renderPreview(data.names, data.startLine || getStartLine());
+            if (Array.isArray(data.clientNamesBySet)) {
+                clientNamesBySet = data.clientNamesBySet;
+            } else if (Array.isArray(data.names)) {
+                clientNamesBySet = [data.names];
+            }
+            if (typeof data.currentSet === 'number') {
+                currentSet = data.currentSet;
+            }
+            previewForCurrentSet();
         } catch (error) {
             setStatus(error.message || 'サーバーから読み込めませんでした', 'error');
         }
@@ -71,7 +106,10 @@
             const res = await fetch('/api/client-names/load', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...body, startLine: body.startLine ?? getStartLine() })
+                body: JSON.stringify({
+                    ...body,
+                    setStartLines: body.setStartLines ?? getSetStartLines()
+                })
             });
             const data = await res.json();
             if (!res.ok || !data.ok) {
@@ -80,10 +118,18 @@
             if (pathInput && data.path) {
                 pathInput.value = data.path;
             }
-            if (startLineInput && data.startLine) {
-                startLineInput.value = data.startLine;
+            if (Array.isArray(data.setStartLines)) {
+                setSetStartLineInputs(data.setStartLines);
             }
-            renderPreview(data.names, data.startLine || getStartLine());
+            if (Array.isArray(data.clientNamesBySet)) {
+                clientNamesBySet = data.clientNamesBySet;
+            } else if (Array.isArray(data.names)) {
+                clientNamesBySet = [data.names];
+            }
+            if (typeof data.currentSet === 'number') {
+                currentSet = data.currentSet;
+            }
+            previewForCurrentSet();
             setStatus('読み込み完了', 'success');
         } catch (error) {
             setStatus(error.message || '読み込みに失敗しました', 'error');
@@ -113,14 +159,16 @@
         }
     });
 
-    startLineInput?.addEventListener('change', () => {
-        const path = pathInput?.value?.trim();
-        if (path) {
-            applyLoad({ path, startLine: getStartLine() });
-        } else {
-            applyLoad({ startLine: getStartLine() });
-        }
-    });
+    for (let i = 1; i <= SET_COUNT; i += 1) {
+        document.getElementById(`clientSetStartLine${i}`)?.addEventListener('change', () => {
+            const path = pathInput?.value?.trim();
+            if (path) {
+                applyLoad({ path, setStartLines: getSetStartLines() });
+            } else {
+                applyLoad({ setStartLines: getSetStartLines() });
+            }
+        });
+    }
 
     fileInput?.addEventListener('change', async () => {
         const file = fileInput.files?.[0];
@@ -132,7 +180,7 @@
             if (pathInput) {
                 pathInput.value = file.name;
             }
-            await applyLoad({ content, startLine: getStartLine() });
+            await applyLoad({ content, setStartLines: getSetStartLines() });
         } catch (error) {
             setStatus(error.message || 'ファイルを読めませんでした', 'error');
         }
@@ -143,10 +191,29 @@
         if (data.path && pathInput) {
             pathInput.value = data.path;
         }
-        if (data.startLine && startLineInput) {
-            startLineInput.value = data.startLine;
+        if (Array.isArray(data.clientSetStartLines)) {
+            setSetStartLineInputs(data.clientSetStartLines);
+        } else if (Array.isArray(data.setStartLines)) {
+            setSetStartLineInputs(data.setStartLines);
+        } else if (data.startLine) {
+            setSetStartLineInputs(Array.from({ length: SET_COUNT }, () => data.startLine));
         }
-        renderPreview(data.names, data.startLine || getStartLine());
+        if (Array.isArray(data.clientNamesBySet)) {
+            clientNamesBySet = data.clientNamesBySet;
+        } else if (Array.isArray(data.names)) {
+            clientNamesBySet = [data.names];
+        }
+        if (typeof data.currentSet === 'number') {
+            currentSet = data.currentSet;
+        }
+        previewForCurrentSet();
+    });
+
+    socket.on('team-names', (data) => {
+        if (typeof data.currentSet === 'number') {
+            currentSet = data.currentSet;
+            previewForCurrentSet();
+        }
     });
 
     refreshFromServer();

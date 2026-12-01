@@ -2,6 +2,7 @@
 (function () {
     const exportBtn = document.getElementById('exportSettingsJsonBtn');
     const importInput = document.getElementById('importSettingsJsonInput');
+    const importApplyScores = document.getElementById('importSettingsApplyScores');
     const statusEl = document.getElementById('settingsJsonStatus');
 
     function setStatus(message, kind) {
@@ -29,7 +30,6 @@
             if (typeof window.collectDisplaySettings === 'function') {
                 data.display = window.collectDisplaySettings();
             }
-            data.schema = 3;
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -52,24 +52,31 @@
         try {
             const text = await file.text();
             const body = JSON.parse(text);
+            const applyScores = importApplyScores?.checked === true;
+            const { display, ...serverPayload } = body;
+            if (applyScores) {
+                serverPayload.applyScores = true;
+            }
             const res = await fetch('/api/settings/import', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
+                body: JSON.stringify(serverPayload)
             });
             const data = await res.json();
             if (!res.ok || !data.ok) {
                 throw new Error(data.error || '読み込みに失敗しました');
             }
-            if (body.display && typeof window.applyDisplaySettings === 'function') {
-                window.applyDisplaySettings(body.display);
+            if (display && typeof window.applyDisplaySettings === 'function') {
+                window.applyDisplaySettings(display);
             }
-            setStatus(
-                body.display
-                    ? '設定を反映しました（名前・点数画面のレイアウトなど）'
-                    : '設定を反映しました（画面を開き直すとプレビューが更新されます）',
-                'success'
-            );
+            const parts = ['名前などの設定'];
+            if (display) {
+                parts.push('点数画面のレイアウト');
+            }
+            if (applyScores && body.scores) {
+                parts.push('確定済みの点数');
+            }
+            setStatus(`反映しました（${parts.join('・')}）`, 'success');
         } catch (error) {
             setStatus(error.message || 'JSONの読み込みに失敗しました', 'error');
         }

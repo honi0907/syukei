@@ -68,6 +68,8 @@ const SET_NAME_START_FILE = path.join(DATA_DIR, 'setname-startline.txt');
 const CLIENT_NAME_PATH_FILE = path.join(DATA_DIR, 'clientname-path.txt');
 const DEFAULT_CLIENT_NAME_FILE = path.join(__dirname, 'clientname.txt');
 const CLIENT_NAME_START_FILE = path.join(DATA_DIR, 'clientname-startline.txt');
+const CLIENT_SET_STARTLINES_FILE = path.join(DATA_DIR, 'client-set-startlines.txt');
+const DEFAULT_CLIENT_SET_START_LINES = [1, 1, 1, 1, 1, 1];
 
 /** @type {string[]} 現在セットの5チーム名 */
 let teamNames = defaultTeamNames();
@@ -85,12 +87,14 @@ let setNameSourcePath = DEFAULT_SET_NAME_FILE;
 let setNameStartLine = 1;
 let currentSet = 1;
 
-/** @type {string[]} */
+/** @type {string[]} 現在セットの ID1〜10 表示名 */
 let clientDisplayNames = Array.from({ length: CLIENT_ID_COUNT }, (_, i) => `ID${i + 1}`);
+/** @type {string[][]} */
+let clientNamesBySet = Array.from({ length: SET_COUNT }, () => defaultClientDisplayNames());
+/** @type {number[]} 各セットの clientname.txt 読み始め行 */
+let clientSetStartLines = [...DEFAULT_CLIENT_SET_START_LINES];
 /** @type {string} */
 let clientNameSourcePath = DEFAULT_CLIENT_NAME_FILE;
-/** @type {number} */
-let clientNameStartLine = 1;
 
 function defaultClientDisplayNames() {
     return Array.from({ length: CLIENT_ID_COUNT }, (_, i) => `ID${i + 1}`);
@@ -277,11 +281,11 @@ function saveSetNameSourcePath(filePath) {
 
 function buildSettingsSnapshot() {
     return {
-        schema: 2,
+        schema: 4,
         exportedAt: new Date().toISOString(),
         clientNames: {
             path: clientNameSourcePath,
-            startLine: clientNameStartLine
+            setStartLines: [...clientSetStartLines]
         },
         teamNames: {
             path: teamNameSourcePath,
@@ -294,24 +298,48 @@ function buildSettingsSnapshot() {
         runtime: {
             currentSet,
             currentRound
-        }
+        },
+        scores: serializeRoundScoresForSnapshot()
     };
 }
 
-function applyClientNamesFromContent(content, startLine = clientNameStartLine) {
-    const safeStart = Math.max(1, Math.floor(startLine));
-    clientNameStartLine = safeStart;
-    saveStartLine(CLIENT_NAME_START_FILE, safeStart);
-    clientDisplayNames = extractNamesFromFileLines(
-        content.split(/\r?\n/),
-        safeStart,
-        CLIENT_ID_COUNT,
-        defaultClientDisplayNames
-    );
+function syncActiveClientNames() {
+    clientDisplayNames = clientNamesBySet[currentSet - 1] || defaultClientDisplayNames();
+}
+
+function applyAllClientSetsFromContent(content) {
+    const fileLines = content.split(/\r?\n/);
+    for (let s = 0; s < SET_COUNT; s += 1) {
+        clientNamesBySet[s] = extractNamesFromFileLines(
+            fileLines,
+            clientSetStartLines[s],
+            CLIENT_ID_COUNT,
+            defaultClientDisplayNames
+        );
+    }
+    syncActiveClientNames();
+}
+
+function loadClientSetStartLinesFromDisk() {
+    if (fs.existsSync(CLIENT_SET_STARTLINES_FILE)) {
+        clientSetStartLines = readStartLinesFile(
+            CLIENT_SET_STARTLINES_FILE,
+            SET_COUNT,
+            DEFAULT_CLIENT_SET_START_LINES
+        );
+        return;
+    }
+    const legacy = readStartLine(CLIENT_NAME_START_FILE, 1);
+    clientSetStartLines = Array.from({ length: SET_COUNT }, () => legacy);
+    saveClientSetStartLinesToDisk();
+}
+
+function saveClientSetStartLinesToDisk() {
+    saveStartLinesFile(CLIENT_SET_STARTLINES_FILE, clientSetStartLines);
 }
 
 function loadClientNamesFromDisk() {
-    clientNameStartLine = readStartLine(CLIENT_NAME_START_FILE, 1);
+    loadClientSetStartLinesFromDisk();
     try {
         if (fs.existsSync(CLIENT_NAME_PATH_FILE)) {
             const savedPath = fs.readFileSync(CLIENT_NAME_PATH_FILE, 'utf8').trim();
@@ -326,12 +354,31 @@ function loadClientNamesFromDisk() {
     try {
         if (fs.existsSync(clientNameSourcePath)) {
             const content = fs.readFileSync(clientNameSourcePath, 'utf8');
-            applyClientNamesFromContent(content, clientNameStartLine);
-            console.log('子機表示名を読み込みました:', clientNameSourcePath, '開始行:', clientNameStartLine);
+            applyAllClientSetsFromContent(content);
+            console.log(
+                '子機表示名を読み込みました:',
+                clientNameSourcePath,
+                'セット開始行:',
+                clientSetStartLines.join(',')
+            );
+        } else {
+            syncActiveClientNames();
         }
     } catch (error) {
         console.error('子機名ファイル読み込みエラー:', error);
     }
+}
+
+function broadcastClientDisplayNames() {
+    syncActiveClientNames();
+    io.emit('client-display-names', {
+        names: clientDisplayNames,
+        clientNamesBySet,
+        clientSetStartLines,
+        currentSet,
+        path: clientNameSourcePath,
+        startLine: clientSetStartLines[currentSet - 1] ?? 1
+    });
 }
 
 function saveClientNameSourcePath(filePath) {
@@ -383,11 +430,13 @@ function normalizeClientId(raw) {
 
 /**
  * @param {string} clientId
+ * @param {number} [setNum] 1始まり。省略時は現在セット
  */
-function getClientDisplayName(clientId) {
+function getClientDisplayName(clientId, setNum = currentSet) {
     const n = parseClientIdNumber(clientId);
     if (n) {
-        return clientDisplayNames[n - 1] || clientId;
+        const names = clientNamesBySet[setNum - 1] || defaultClientDisplayNames();
+        return names[n - 1] || clientId;
     }
     return clientId;
 }
@@ -585,6 +634,91 @@ let roundScores = migrateLegacyRoundScores(createEmptyRoundScores());
 let currentRound = 1;
 const history = [];
 let connectedClients = new Set();
+
+function serializeRoundScoresForSnapshot() {
+    /** @type {Record<string, Record<string, Array<{ name: string, score: number }>>>} */
+    const sets = {};
+    for (let s = 1; s <= SET_COUNT; s += 1) {
+        /** @type {Record<string, Array<{ name: string, score: number }>>} */
+        const setData = {};
+        for (let t = 1; t <= TEAM_COUNT; t += 1) {
+            const bucket = roundScores[s]?.[t];
+            if (!bucket) {
+                continue;
+            }
+            /** @type {Array<{ name: string, score: number }>} */
+            const entries = [];
+            for (const [name, row] of Object.entries(bucket)) {
+                if (row && typeof row.score === 'number') {
+                    entries.push({ name, score: row.score });
+                }
+            }
+            if (entries.length > 0) {
+                setData[String(t)] = entries;
+            }
+        }
+        if (Object.keys(setData).length > 0) {
+            sets[String(s)] = setData;
+        }
+    }
+    return { sets };
+}
+
+function applyScoresFromSnapshot(scoresPayload) {
+    if (!scoresPayload || typeof scoresPayload !== 'object' || !scoresPayload.sets) {
+        return false;
+    }
+    const next = createEmptyRoundScores();
+    const sets = scoresPayload.sets;
+    if (!sets || typeof sets !== 'object') {
+        return false;
+    }
+    for (const setKey of Object.keys(sets)) {
+        const setNum = Number(setKey);
+        if (!Number.isFinite(setNum) || setNum < 1 || setNum > SET_COUNT) {
+            continue;
+        }
+        const teams = sets[setKey];
+        if (!teams || typeof teams !== 'object') {
+            continue;
+        }
+        for (const teamKey of Object.keys(teams)) {
+            const teamNum = Number(teamKey);
+            if (!Number.isFinite(teamNum) || teamNum < 1 || teamNum > TEAM_COUNT) {
+                continue;
+            }
+            const entries = teams[teamKey];
+            if (!Array.isArray(entries)) {
+                continue;
+            }
+            for (const entry of entries) {
+                const name = entry?.name;
+                const score = Number(entry?.score);
+                if (typeof name !== 'string' || !name.trim()) {
+                    continue;
+                }
+                if (!Number.isFinite(score) || score < 0) {
+                    continue;
+                }
+                setClientScore(next, setNum, teamNum, name.trim(), score);
+            }
+        }
+    }
+    roundScores = next;
+    return true;
+}
+
+function clearClientSessionAfterScoreImport() {
+    Object.keys(scores).forEach((name) => {
+        const row = scores[name];
+        if (!row) {
+            return;
+        }
+        row.locked = false;
+        row.entering = false;
+        row.draftScore = null;
+    });
+}
 
 /**
  * 親機向けの子機一覧（得点・ロック・入力中）
@@ -792,12 +926,17 @@ function buildScoresMatrixAllSets() {
             teamTotals.push(sumTeamRound(s, r));
         }
         const setTotal = teamTotals.reduce((a, b) => a + b, 0);
+        const setParticipants = participantIds.map((id) => ({
+            id,
+            displayName: getClientDisplayName(id, s)
+        }));
         sets.push({
             set: s,
             setName: setNames[s - 1] || defaultSetNameLabel(s),
             teamNames: teamNamesForSet,
             teamTotals,
-            setTotal
+            setTotal,
+            participants: setParticipants
         });
     }
 
@@ -932,8 +1071,12 @@ function excelClientHeader(participant) {
 
 function excelIdColumnWidth(matrix) {
     let maxUnits = excelTextWidthUnits('100');
-    matrix.participants.forEach((participant) => {
+    const visit = (participant) => {
         maxUnits = Math.max(maxUnits, excelTextWidthUnits(excelClientHeader(participant)));
+    };
+    matrix.participants.forEach(visit);
+    matrix.sets.forEach((setBlock) => {
+        setBlock.participants?.forEach(visit);
     });
     return Math.min(40, Math.ceil(maxUnits) + 2);
 }
@@ -993,9 +1136,15 @@ async function formatScoresMatrixAllSetsWorkbook(matrix) {
     const totalColWidth = 11;
     const fittedIdColWidth = excelIdColumnWidth(matrix);
     const idColWidth = fittedIdColWidth;
-    const idHeaderWraps = matrix.participants.some(
-        (participant) => excelTextWidthUnits(excelClientHeader(participant)) + 2 > idColWidth
-    );
+    const idHeaderWraps =
+        matrix.participants.some(
+            (participant) => excelTextWidthUnits(excelClientHeader(participant)) + 2 > idColWidth
+        ) ||
+        matrix.sets.some((setBlock) =>
+            setBlock.participants?.some(
+                (participant) => excelTextWidthUnits(excelClientHeader(participant)) + 2 > idColWidth
+            )
+        );
     const fittedTeamColWidth = excelTeamColumnWidth(matrix);
     const teamColWidth = Math.min(72, fittedTeamColWidth);
     const teamNameWraps = teamColWidth < fittedTeamColWidth;
@@ -1065,7 +1214,9 @@ async function formatScoresMatrixAllSetsWorkbook(matrix) {
         const idHeaderRow = row;
         let idHeaderLines = 1;
         col = 1;
-        setIndices.forEach(() => {
+        setIndices.forEach((setIdx) => {
+            const setBlock = matrix.sets[setIdx];
+            const partList = setBlock?.participants || matrix.participants;
             paintSheetCell(ws.getCell(idHeaderRow, col), {
                 value: 'チーム',
                 fill: 'FFE9ECEF',
@@ -1073,7 +1224,7 @@ async function formatScoresMatrixAllSetsWorkbook(matrix) {
                 size: 9
             });
             col += 1;
-            matrix.participants.forEach((participant) => {
+            partList.forEach((participant) => {
                 const header = excelClientHeader(participant);
                 if (idHeaderWraps) {
                     idHeaderLines = Math.max(idHeaderLines, estimateExcelWrapLines(header, idColWidth));
@@ -1170,10 +1321,14 @@ app.get('/api/version', (_req, res) => {
 });
 
 app.get('/api/client-names', (_req, res) => {
+    syncActiveClientNames();
     res.json({
         names: clientDisplayNames,
+        clientNamesBySet,
+        setStartLines: clientSetStartLines,
         path: clientNameSourcePath,
-        startLine: clientNameStartLine
+        currentSet,
+        startLine: clientSetStartLines[currentSet - 1] ?? 1
     });
 });
 
@@ -1203,9 +1358,19 @@ app.get('/api/settings/export', (_req, res) => {
 app.post('/api/settings/import', (req, res) => {
     try {
         const body = req.body || {};
-        if (body.clientNames?.startLine !== undefined) {
-            clientNameStartLine = Math.max(1, Math.floor(Number(body.clientNames.startLine)));
-            saveStartLine(CLIENT_NAME_START_FILE, clientNameStartLine);
+        if (Array.isArray(body.clientNames?.setStartLines)) {
+            clientSetStartLines = body.clientNames.setStartLines.slice(0, SET_COUNT).map((n, i) => {
+                const v = Number(n);
+                return Number.isFinite(v) && v >= 1 ? v : DEFAULT_CLIENT_SET_START_LINES[i];
+            });
+            while (clientSetStartLines.length < SET_COUNT) {
+                clientSetStartLines.push(DEFAULT_CLIENT_SET_START_LINES[clientSetStartLines.length] ?? 1);
+            }
+            saveClientSetStartLinesToDisk();
+        } else if (body.clientNames?.startLine !== undefined) {
+            const legacy = Math.max(1, Math.floor(Number(body.clientNames.startLine)));
+            clientSetStartLines = Array.from({ length: SET_COUNT }, () => legacy);
+            saveClientSetStartLinesToDisk();
         }
         if (Array.isArray(body.teamNames?.setStartLines)) {
             teamSetStartLines = body.teamNames.setStartLines.slice(0, SET_COUNT).map((n, i) => {
@@ -1245,9 +1410,20 @@ app.post('/api/settings/import', (req, res) => {
                 currentRound = r;
             }
         }
+        let scoresApplied = false;
+        if (body.applyScores === true && body.scores) {
+            scoresApplied = applyScoresFromSnapshot(body.scores);
+            if (scoresApplied) {
+                clearClientSessionAfterScoreImport();
+            }
+        }
         broadcastTeamNames();
+        broadcastClientDisplayNames();
         io.emit('round-changed', currentRound);
         io.emit('score-updated', { clients: buildClientList(), history: history.slice(-10) });
+        if (scoresApplied) {
+            io.emit('team-totals', buildTeamTotalsPayload());
+        }
         res.json({ ok: true, snapshot: buildSettingsSnapshot() });
     } catch (error) {
         res.status(500).json({ ok: false, error: String(error.message) });
@@ -1296,13 +1472,25 @@ app.get('/api/scores-matrix-all.xlsx', sendScoresMatrixAllSetsWorkbook);
 
 app.post('/api/client-names/load', (req, res) => {
     try {
-        const { path: filePath, content, startLine } = req.body || {};
-        const requestedStart = startLine !== undefined
-            ? Math.max(1, Math.floor(Number(startLine)))
-            : clientNameStartLine;
+        const { path: filePath, content, setStartLines, startLine } = req.body || {};
+
+        if (Array.isArray(setStartLines)) {
+            clientSetStartLines = setStartLines.slice(0, SET_COUNT).map((n, i) => {
+                const v = Number(n);
+                return Number.isFinite(v) && v >= 1 ? v : DEFAULT_CLIENT_SET_START_LINES[i];
+            });
+            while (clientSetStartLines.length < SET_COUNT) {
+                clientSetStartLines.push(DEFAULT_CLIENT_SET_START_LINES[clientSetStartLines.length] ?? 1);
+            }
+            saveClientSetStartLinesToDisk();
+        } else if (startLine !== undefined) {
+            const legacy = Math.max(1, Math.floor(Number(startLine)));
+            clientSetStartLines = Array.from({ length: SET_COUNT }, () => legacy);
+            saveClientSetStartLinesToDisk();
+        }
 
         if (typeof content === 'string') {
-            applyClientNamesFromContent(content, requestedStart);
+            applyAllClientSetsFromContent(content);
             if (!filePath) {
                 fs.writeFileSync(DEFAULT_CLIENT_NAME_FILE, content, 'utf8');
                 clientNameSourcePath = DEFAULT_CLIENT_NAME_FILE;
@@ -1314,20 +1502,12 @@ app.post('/api/client-names/load', (req, res) => {
             }
             saveClientNameSourcePath(filePath);
             const fileContent = fs.readFileSync(filePath, 'utf8');
-            applyClientNamesFromContent(fileContent, requestedStart);
+            applyAllClientSetsFromContent(fileContent);
         } else {
-            if (startLine !== undefined) {
-                clientNameStartLine = requestedStart;
-                saveStartLine(CLIENT_NAME_START_FILE, requestedStart);
-            }
             loadClientNamesFromDisk();
         }
 
-        io.emit('client-display-names', {
-            names: clientDisplayNames,
-            path: clientNameSourcePath,
-            startLine: clientNameStartLine
-        });
+        broadcastClientDisplayNames();
         io.emit('score-updated', {
             clients: buildClientList(),
             history: history.slice(-10)
@@ -1336,8 +1516,11 @@ app.post('/api/client-names/load', (req, res) => {
         res.json({
             ok: true,
             names: clientDisplayNames,
+            clientNamesBySet,
+            setStartLines: clientSetStartLines,
             path: clientNameSourcePath,
-            startLine: clientNameStartLine
+            currentSet,
+            startLine: clientSetStartLines[currentSet - 1] ?? 1
         });
     } catch (error) {
         console.error('子機名読込エラー:', error);
@@ -1505,7 +1688,11 @@ io.on('connection', (socket) => {
         socket.emit('lock-status', { locked: scores[clientName].locked });
         socket.emit('client-display-names', {
             names: clientDisplayNames,
+            clientNamesBySet,
+            clientSetStartLines,
+            currentSet,
             path: clientNameSourcePath,
+            startLine: clientSetStartLines[currentSet - 1] ?? 1,
             myId: clientName,
             myDisplayName: getClientDisplayName(clientName)
         });
@@ -1856,8 +2043,10 @@ io.on('connection', (socket) => {
         }
         currentSet = s;
         syncActiveTeamNames();
+        syncActiveClientNames();
         console.log(`セット変更: ${setNames[currentSet - 1]}`);
         broadcastTeamNames();
+        broadcastClientDisplayNames();
         io.emit('score-updated', {
             clients: buildClientList(),
             history: history.slice(-10)
@@ -1900,9 +2089,16 @@ io.on('connection', (socket) => {
     });
 
     socket.on('request-client-display-names', () => {
+        syncActiveClientNames();
         socket.emit('client-display-names', {
             names: clientDisplayNames,
-            path: clientNameSourcePath
+            clientNamesBySet,
+            clientSetStartLines,
+            currentSet,
+            path: clientNameSourcePath,
+            startLine: clientSetStartLines[currentSet - 1] ?? 1,
+            myId: socket.clientName,
+            myDisplayName: socket.clientName ? getClientDisplayName(socket.clientName) : undefined
         });
     });
     
