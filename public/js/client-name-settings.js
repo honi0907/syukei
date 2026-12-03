@@ -43,6 +43,15 @@
         statusEl.className = 'settings-load-status' + (kind ? ` ${kind}` : '');
     }
 
+    function formatLineHint(lineCount, setIndex) {
+        const start = getSetStartLines()[setIndex - 1] || 1;
+        const end = start + 9;
+        if (lineCount > 0) {
+            return `ファイルは ${lineCount} 行。セット${setIndex}は ${start} 行目〜（ID1〜ID10 → おおむね ${start}〜${end} 行目）`;
+        }
+        return `セット${setIndex}の開始行: ${start}（ID1〜ID10 は ${start}〜${end} 行目付近）`;
+    }
+
     function renderPreview(names, startLine, setIndex) {
         if (!previewList || !Array.isArray(names)) {
             return;
@@ -95,6 +104,9 @@
                 currentSet = data.currentSet;
             }
             previewForCurrentSet();
+            if (typeof data.sourceLineCount === 'number' && data.sourceLineCount > 0) {
+                setStatus(formatLineHint(data.sourceLineCount, currentSet), 'success');
+            }
         } catch (error) {
             setStatus(error.message || 'サーバーから読み込めませんでした', 'error');
         }
@@ -130,7 +142,13 @@
                 currentSet = data.currentSet;
             }
             previewForCurrentSet();
-            setStatus('読み込み完了', 'success');
+            const lines = typeof data.sourceLineCount === 'number' ? data.sourceLineCount : 0;
+            setStatus(
+                lines > 0
+                    ? `読み込み完了（${formatLineHint(lines, currentSet)}）`
+                    : '読み込み完了',
+                'success'
+            );
         } catch (error) {
             setStatus(error.message || '読み込みに失敗しました', 'error');
         }

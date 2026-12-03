@@ -2166,6 +2166,16 @@ body {
     box-sizing: border-box;
 }
 
+.settings-field-divider {
+    margin-top: 20px;
+    padding-top: 12px;
+    border-top: 1px solid #dee2e6;
+}
+
+.settings-field-divider .settings-layout-section-title {
+    margin-bottom: 6px;
+}
+
 .settings-field-hint {
     margin: 6px 0 0;
     font-size: 0.85rem;

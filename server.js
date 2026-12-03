@@ -95,6 +95,8 @@ let clientNamesBySet = Array.from({ length: SET_COUNT }, () => defaultClientDisp
 let clientSetStartLines = [...DEFAULT_CLIENT_SET_START_LINES];
 /** @type {string} */
 let clientNameSourcePath = DEFAULT_CLIENT_NAME_FILE;
+/** @type {number} 参照中の clientname.txt の行数（末尾の空行は除く） */
+let clientNameFileLineCount = 0;
 
 function defaultClientDisplayNames() {
     return Array.from({ length: CLIENT_ID_COUNT }, (_, i) => `ID${i + 1}`);
@@ -307,7 +309,19 @@ function syncActiveClientNames() {
     clientDisplayNames = clientNamesBySet[currentSet - 1] || defaultClientDisplayNames();
 }
 
+function countTextFileLines(content) {
+    if (typeof content !== 'string' || !content) {
+        return 0;
+    }
+    const lines = content.split(/\r?\n/);
+    while (lines.length > 0 && lines[lines.length - 1] === '') {
+        lines.pop();
+    }
+    return lines.length;
+}
+
 function applyAllClientSetsFromContent(content) {
+    clientNameFileLineCount = countTextFileLines(content);
     const fileLines = content.split(/\r?\n/);
     for (let s = 0; s < SET_COUNT; s += 1) {
         clientNamesBySet[s] = extractNamesFromFileLines(
@@ -1328,6 +1342,7 @@ app.get('/api/client-names', (_req, res) => {
         setStartLines: clientSetStartLines,
         path: clientNameSourcePath,
         currentSet,
+        sourceLineCount: clientNameFileLineCount,
         startLine: clientSetStartLines[currentSet - 1] ?? 1
     });
 });
@@ -1520,6 +1535,7 @@ app.post('/api/client-names/load', (req, res) => {
             setStartLines: clientSetStartLines,
             path: clientNameSourcePath,
             currentSet,
+            sourceLineCount: clientNameFileLineCount,
             startLine: clientSetStartLines[currentSet - 1] ?? 1
         });
     } catch (error) {
@@ -1527,6 +1543,215 @@ app.post('/api/client-names/load', (req, res) => {
         res.status(500).json({ ok: false, error: String(error.message) });
     }
 });
+
+function excelCellText(cell) {
+    const raw = cell?.value;
+    if (raw == null) {
+        return '';
+    }
+    if (typeof raw === 'object' && Array.isArray(raw.richText)) {
+        return raw.richText.map((part) => part.text).join('').trim();
+    }
+    if (typeof raw === 'object' && typeof raw.text === 'string') {
+        return raw.text.trim();
+    }
+    if (typeof raw === 'number') {
+        return String(raw);
+    }
+    return String(raw).trim();
+}
+
+function normalizeMatchText(value) {
+    return String(value ?? '')
+        .trim()
+        .replace(/\s+/g, ' ');
+}
+
+function matchSetNumberByExcelName(label) {
+    const normalized = normalizeMatchText(label);
+    if (!normalized) {
+        return null;
+    }
+    for (let s = 1; s <= SET_COUNT; s += 1) {
+        const name = setNames[s - 1] || defaultSetNameLabel(s);
+        if (normalizeMatchText(name) === normalized) {
+            return s;
+        }
+    }
+    return null;
+}
+
+function resolveClientIdFromExcelHeader(header, setNum) {
+    const h = normalizeMatchText(header);
+    if (!h) {
+        return null;
+    }
+    const idMatch = h.match(/^ID(\d+)$/i);
+    if (idMatch) {
+        const n = Number(idMatch[1]);
+        if (n >= 1 && n <= CLIENT_ID_COUNT) {
+            return `ID${n}`;
+        }
+    }
+    for (let n = 1; n <= CLIENT_ID_COUNT; n += 1) {
+        const id = `ID${n}`;
+        const display = getClientDisplayName(id, setNum);
+        if (h === normalizeMatchText(display) || h === id) {
+            return id;
+        }
+    }
+    return null;
+}
+
+function teamRoundMatchesExcelLabel(setNum, teamIdx, label) {
+    const teams = teamNamesBySet[setNum - 1] || defaultTeamNames();
+    const full = teams[teamIdx] || '';
+    const short = excelTeamLabel(full, teamIdx);
+    const normalized = normalizeMatchText(label);
+    return normalized === normalizeMatchText(short) || normalized === normalizeMatchText(full);
+}
+
+/**
+ * @param {Buffer} buffer
+ */
+async function importScoresFromSyukeiXlsx(buffer) {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buffer);
+    const ws = wb.getWorksheet('全セット') || wb.worksheets[0];
+    if (!ws) {
+        throw new Error('シート「全セット」が見つかりません');
+    }
+
+    const next = createEmptyRoundScores();
+    let applied = 0;
+    let skippedSets = 0;
+    let skippedColumns = 0;
+    let skippedTeams = 0;
+
+    const maxRow = ws.rowCount || 0;
+    const maxCol = ws.columnCount || 64;
+
+    for (let rowNum = 1; rowNum <= maxRow; rowNum += 1) {
+        const headerScanRow = ws.getRow(rowNum);
+        const teamCols = [];
+        headerScanRow.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+            if (excelCellText(cell) === 'チーム') {
+                teamCols.push(colNumber);
+            }
+        });
+        if (teamCols.length === 0) {
+            continue;
+        }
+
+        for (const teamCol of teamCols) {
+            const setLabel = excelCellText(ws.getRow(rowNum - 1).getCell(teamCol));
+            const setNum = matchSetNumberByExcelName(setLabel);
+            if (!setNum) {
+                skippedSets += 1;
+                continue;
+            }
+
+            /** @type {{ col: number, text: string }[]} */
+            const headers = [];
+            let col = teamCol + 1;
+            while (col <= maxCol) {
+                const text = excelCellText(headerScanRow.getCell(col));
+                if (text === '合計') {
+                    break;
+                }
+                if (text === 'チーム' && col !== teamCol) {
+                    break;
+                }
+                if (text) {
+                    headers.push({ col, text });
+                }
+                col += 1;
+            }
+
+            const clientIds = headers.map((header) => {
+                const id = resolveClientIdFromExcelHeader(header.text, setNum);
+                if (!id) {
+                    skippedColumns += 1;
+                }
+                return id;
+            });
+
+            for (let teamIdx = 0; teamIdx < TEAM_COUNT; teamIdx += 1) {
+                const dataRow = ws.getRow(rowNum + 1 + teamIdx);
+                if (!dataRow || !dataRow.hasValues) {
+                    break;
+                }
+                const teamLabel = excelCellText(dataRow.getCell(teamCol));
+                if (!teamRoundMatchesExcelLabel(setNum, teamIdx, teamLabel)) {
+                    skippedTeams += 1;
+                    continue;
+                }
+                const teamNum = teamIdx + 1;
+                headers.forEach((header, index) => {
+                    const clientId = clientIds[index];
+                    if (!clientId) {
+                        return;
+                    }
+                    const raw = dataRow.getCell(header.col).value;
+                    const score = typeof raw === 'number' ? raw : Number(String(raw ?? '').trim());
+                    if (!Number.isFinite(score) || score < 0) {
+                        return;
+                    }
+                    setClientScore(next, setNum, teamNum, clientId, score);
+                    applied += 1;
+                });
+            }
+        }
+
+        rowNum += TEAM_COUNT;
+    }
+
+    if (applied === 0) {
+        return {
+            ok: false,
+            error: '反映できる点数が見つかりませんでした。セット名・子機名・チーム名が現在の設定と一致しているか確認してください。',
+            applied,
+            skippedSets,
+            skippedColumns,
+            skippedTeams
+        };
+    }
+
+    roundScores = next;
+    clearClientSessionAfterScoreImport();
+    return { ok: true, applied, skippedSets, skippedColumns, skippedTeams };
+}
+
+app.post(
+    '/api/scores-matrix/import-xlsx',
+    express.raw({
+        type: [
+            'application/octet-stream',
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        ],
+        limit: '20mb'
+    }),
+    async (req, res) => {
+        try {
+            const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
+            if (buffer.length < 64) {
+                res.status(400).json({ ok: false, error: 'ファイルが空です' });
+                return;
+            }
+            const result = await importScoresFromSyukeiXlsx(buffer);
+            if (!result.ok) {
+                res.status(400).json(result);
+                return;
+            }
+            io.emit('score-updated', { clients: buildClientList(), history: history.slice(-10) });
+            io.emit('team-totals', buildTeamTotalsPayload());
+            res.json(result);
+        } catch (error) {
+            console.error('Excel読込エラー:', error);
+            res.status(500).json({ ok: false, error: String(error.message) });
+        }
+    }
+);
 
 app.post('/api/team-names/load', (req, res) => {
     try {

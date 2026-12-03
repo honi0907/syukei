@@ -11,6 +11,7 @@
     <script src="/js/team-name-settings.js" defer></script>
     <script src="/js/set-name-settings.js" defer></script>
     <script src="/js/app-settings-json.js" defer></script>
+    <script src="/js/app-settings-score-import.js" defer></script>
 </head>
 <body class="settings-page">
     <div class="settings-shell">
@@ -37,7 +38,7 @@
             <section id="panel-client-names" class="settings-panel">
                 <header class="settings-panel-header">
                     <h2>子機名</h2>
-                    <p>ID1〜ID10 の表示名。1つの clientname.txt から、セットごとに「読み始め行」を指定して呼び出します。空行は ID のままです。</p>
+                    <p>ID1〜ID10 の表示名（同時接続は10台まで）。1つの clientname.txt から、セットごとに「読み始め行」を指定します。開始行から10行を読み、30行目付近まで使えます（例: 開始行21で21〜30行目が ID1〜ID10）。空行は ID のままです。</p>
                 </header>
 
                 <div class="settings-field">
@@ -50,7 +51,7 @@
                         <label class="team-set-startline-item">セット5 <input type="number" id="clientSetStartLine5" min="1" max="9999" value="1" class="settings-number-input"></label>
                         <label class="team-set-startline-item">セット6 <input type="number" id="clientSetStartLine6" min="1" max="9999" value="1" class="settings-number-input"></label>
                     </div>
-                    <p class="settings-field-hint">例: セット1・2は行1、セット3〜6は行21 にすると、同じファイルでセットごとに別の10台名を表示できます。</p>
+                    <p class="settings-field-hint">例: セット1・2は行1、セット3〜6は行21 にすると、同じ30行のファイルでセットごとに別の10台名を表示できます。</p>
                 </div>
 
                 <div class="settings-field">
@@ -166,6 +167,17 @@
                     <label for="importSettingsJsonInput">JSONを読み込む</label>
                     <input type="file" id="importSettingsJsonInput" accept=".json,application/json" class="settings-text-input">
                     <p id="settingsJsonStatus" class="settings-load-status" aria-live="polite"></p>
+                </div>
+
+                <div class="settings-field settings-field-divider">
+                    <h3 class="settings-layout-section-title">点数（Excel）</h3>
+                    <p class="settings-field-hint">観覧画面の「Excel」で保存した全セット一覧（.xlsx）を読み込むと、確定済みの点数を上書きします。セット名・子機名・チーム名が現在の設定と一致するセルのみ反映します。</p>
+                </div>
+
+                <div class="settings-field">
+                    <label for="importScoresXlsxInput">Excelから点数を読み込む</label>
+                    <input type="file" id="importScoresXlsxInput" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="settings-text-input">
+                    <p id="importScoresXlsxStatus" class="settings-load-status" aria-live="polite"></p>
                 </div>
             </section>
 
