@@ -885,11 +885,41 @@ function listConnectedParticipantIds() {
     return [...standard, ...extra];
 }
 
+/** roundScores に確定点が1件でもあるか（未接続子機の観覧表示用） */
+function clientHasCommittedRoundScore(clientId) {
+    for (let s = 1; s <= SET_COUNT; s += 1) {
+        for (let r = 1; r <= TEAM_COUNT; r += 1) {
+            if (roundScores[s]?.[r]?.[clientId]) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/** 観覧・全セット Excel 用: 接続中、または確定点がある ID1〜ID10 */
+function listScoresMatrixParticipantIds() {
+    const standard = [];
+    for (let n = 1; n <= CLIENT_ID_COUNT; n += 1) {
+        const id = `ID${n}`;
+        if (scores[id] || clientHasCommittedRoundScore(id)) {
+            standard.push(id);
+        }
+    }
+    const extra = Object.keys(scores).filter((name) => {
+        if (parseClientIdNumber(name)) {
+            return false;
+        }
+        return name !== '__TEST__' && name.toLowerCase() !== 'test';
+    });
+    return [...standard, ...extra];
+}
+
 /**
  * 5チーム×個人の確定点数マトリクス（観覧・CSV用）
  */
 function buildScoresMatrix() {
-    const participantIds = listConnectedParticipantIds();
+    const participantIds = listScoresMatrixParticipantIds();
     const participants = participantIds.map((id) => {
         const roundScoreList = [];
         let total = 0;
@@ -930,7 +960,7 @@ function buildScoresMatrix() {
  * 全セット（6×5チーム）の確定点数マトリクス（観覧・CSV用）
  */
 function buildScoresMatrixAllSets() {
-    const participantIds = listConnectedParticipantIds();
+    const participantIds = listScoresMatrixParticipantIds();
     const sets = [];
 
     for (let s = 1; s <= SET_COUNT; s += 1) {
@@ -1581,36 +1611,6 @@ function matchSetNumberByExcelName(label) {
     return null;
 }
 
-function resolveClientIdFromExcelHeader(header, setNum) {
-    const h = normalizeMatchText(header);
-    if (!h) {
-        return null;
-    }
-    const idMatch = h.match(/^ID(\d+)$/i);
-    if (idMatch) {
-        const n = Number(idMatch[1]);
-        if (n >= 1 && n <= CLIENT_ID_COUNT) {
-            return `ID${n}`;
-        }
-    }
-    for (let n = 1; n <= CLIENT_ID_COUNT; n += 1) {
-        const id = `ID${n}`;
-        const display = getClientDisplayName(id, setNum);
-        if (h === normalizeMatchText(display) || h === id) {
-            return id;
-        }
-    }
-    return null;
-}
-
-function teamRoundMatchesExcelLabel(setNum, teamIdx, label) {
-    const teams = teamNamesBySet[setNum - 1] || defaultTeamNames();
-    const full = teams[teamIdx] || '';
-    const short = excelTeamLabel(full, teamIdx);
-    const normalized = normalizeMatchText(label);
-    return normalized === normalizeMatchText(short) || normalized === normalizeMatchText(full);
-}
-
 /**
  * @param {Buffer} buffer
  */
@@ -1626,7 +1626,7 @@ async function importScoresFromSyukeiXlsx(buffer) {
     let applied = 0;
     let skippedSets = 0;
     let skippedColumns = 0;
-    let skippedTeams = 0;
+    const skippedTeams = 0;
 
     const maxRow = ws.rowCount || 0;
     const maxCol = ws.columnCount || 64;
@@ -1651,8 +1651,8 @@ async function importScoresFromSyukeiXlsx(buffer) {
                 continue;
             }
 
-            /** @type {{ col: number, text: string }[]} */
-            const headers = [];
+            /** @type {number[]} */
+            const scoreCols = [];
             let col = teamCol + 1;
             while (col <= maxCol) {
                 const text = excelCellText(headerScanRow.getCell(col));
@@ -1663,43 +1663,32 @@ async function importScoresFromSyukeiXlsx(buffer) {
                     break;
                 }
                 if (text) {
-                    headers.push({ col, text });
+                    scoreCols.push(col);
                 }
                 col += 1;
             }
 
-            const clientIds = headers.map((header) => {
-                const id = resolveClientIdFromExcelHeader(header.text, setNum);
-                if (!id) {
-                    skippedColumns += 1;
-                }
-                return id;
-            });
+            if (scoreCols.length > CLIENT_ID_COUNT) {
+                skippedColumns += scoreCols.length - CLIENT_ID_COUNT;
+            }
+            const columnsToUse = Math.min(scoreCols.length, CLIENT_ID_COUNT);
 
             for (let teamIdx = 0; teamIdx < TEAM_COUNT; teamIdx += 1) {
                 const dataRow = ws.getRow(rowNum + 1 + teamIdx);
                 if (!dataRow || !dataRow.hasValues) {
                     break;
                 }
-                const teamLabel = excelCellText(dataRow.getCell(teamCol));
-                if (!teamRoundMatchesExcelLabel(setNum, teamIdx, teamLabel)) {
-                    skippedTeams += 1;
-                    continue;
-                }
                 const teamNum = teamIdx + 1;
-                headers.forEach((header, index) => {
-                    const clientId = clientIds[index];
-                    if (!clientId) {
-                        return;
-                    }
-                    const raw = dataRow.getCell(header.col).value;
+                for (let index = 0; index < columnsToUse; index += 1) {
+                    const clientId = `ID${index + 1}`;
+                    const raw = dataRow.getCell(scoreCols[index]).value;
                     const score = typeof raw === 'number' ? raw : Number(String(raw ?? '').trim());
                     if (!Number.isFinite(score) || score < 0) {
-                        return;
+                        continue;
                     }
                     setClientScore(next, setNum, teamNum, clientId, score);
                     applied += 1;
-                });
+                }
             }
         }
 
@@ -1709,7 +1698,7 @@ async function importScoresFromSyukeiXlsx(buffer) {
     if (applied === 0) {
         return {
             ok: false,
-            error: '反映できる点数が見つかりませんでした。セット名・子機名・チーム名が現在の設定と一致しているか確認してください。',
+            error: '反映できる点数が見つかりませんでした。本アプリの全セット Excel か、シート上のセット名と数値セルを確認してください。',
             applied,
             skippedSets,
             skippedColumns,
